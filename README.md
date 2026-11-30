@@ -1,73 +1,89 @@
-# Teste de carga da API Pets com JMeter
+# Teste de carga da API de Pets
 
-Plano de teste JMeter para exercitar uma API de pets usando os modelos de carga fechado e aberto. O arquivo do plano é [`teste-carga-pets.jmx.jmx`](./teste-carga-pets.jmx.jmx).
+Plano de teste em Apache JMeter para comparar dois modelos de geração de carga — **fechado** e **aberto** — usando operações de autenticação e gerenciamento de pets.
 
 ## API utilizada
 
-A API testada está no repositório [tiagotaq/api-de-pets](https://github.com/tiagotaq/api-de-pets). Ela não está incluída neste projeto: clone e execute a API separadamente, configurada para estar disponível em `http://localhost:3000`.
+A aplicação testada está no repositório [tiagotaq/api-de-pets](https://github.com/tiagotaq/api-de-pets). Ela não faz parte deste repositório: deve ser iniciada separadamente e estar acessível em `http://localhost:3000`.
 
 ## Pré-requisitos
 
 - Apache JMeter **5.6.3**.
-- Plugin do JMeter que fornece o **Open Model Thread Group** (necessário para executar o modelo aberto).
-- API Pets em execução e acessível em `http://localhost:3000` (veja [API utilizada](#api-utilizada)).
-- A API deve aceitar `POST /login`, `POST /pets` e `GET /pets`.
+- Plugin do JMeter que disponibiliza o **Open Model Thread Group**, necessário para o modelo aberto.
+- API em execução, com suporte a `POST /login`, `POST /pets` e `GET /pets`.
+- Credenciais de teste válidas para o login configurado no plano.
 
-## O que o plano executa
+## Fluxo do teste
 
-O plano define `localhost:3000` como padrão para as requisições HTTP e envia `Content-Type: application/json`.
+O plano [`teste-carga-pets.jmx`](./teste-carga-pets.jmx) usa `localhost:3000` como endereço padrão e envia `Content-Type: application/json`.
 
-1. O grupo `setUp Thread Group` faz uma chamada de login com o usuário `tiago` e a senha `123456`.
-2. O token da resposta JSON (`$.token`) é guardado como propriedade global do JMeter.
-3. O fragmento `Fluxo Pets` envia o token no cabeçalho `Authorization: Bearer ...`, cria um pet com nome único e tipo `dog`, e lista os pets.
-4. Os grupos de carga fechado e aberto reutilizam esse fluxo. Cada grupo tem seu próprio relatório de resumo.
+Antes dos grupos de carga, o `setUp Thread Group` faz login com as credenciais de exemplo (`tiago` / `123456`), extrai o campo `token` da resposta JSON e o salva como propriedade global do JMeter. O fragmento `Fluxo Pets`, reutilizado pelos dois modelos, então:
 
-### Modelo fechado
+1. Envia o token no cabeçalho `Authorization: Bearer ...`.
+2. Cria um pet com nome único e tipo `dog`.
+3. Lista os pets.
 
-O grupo `1 - Modelo Fechado` está configurado com **10 usuários virtuais**, subida de carga de **5 segundos** e **5 iterações** por usuário. Cada iteração executa a criação e a listagem de pets; portanto, quando executado sozinho, o cenário realiza 50 chamadas a cada endpoint do fluxo, além do login do setup.
+## Modelos de carga
 
-### Modelo aberto
+Os modelos diferem na forma como iniciam o trabalho. No **modelo fechado**, o número de usuários é fixo e cada usuário só inicia a próxima iteração depois que a anterior termina. No **modelo aberto**, a taxa de chegada é definida por um cronograma, independentemente do tempo de resposta da API. Por isso, uma API lenta pode aumentar o número de execuções simultâneas no modelo aberto.
 
-O grupo `2 - Modelo Aberto` usa o cronograma de chegadas configurado no plano:
+### Modelo fechado — concorrência fixa
 
-```text
-rate(1/sec) random_arrivals(10 sec) rate(5/sec)
-rate(5/sec) random_arrivals(15 sec) rate(5/sec)
-rate(5/sec) random_arrivals(5 sec) rate(1/sec)
-```
+O grupo `1 - Modelo Fechado` está configurado com:
 
-Esse modelo controla a taxa de chegada de novas execuções do fluxo, em vez de manter um número fixo de usuários. O total de requisições depende das chegadas produzidas durante a execução.
+- **10 usuários virtuais** simultâneos;
+- **5 segundos** de subida de carga;
+- **5 iterações** por usuário.
+
+Cada iteração executa uma criação e uma listagem. Quando este grupo é executado sozinho, são até **50 chamadas a `POST /pets` e 50 chamadas a `GET /pets`**, além do login realizado pelo setup.
+
+Esse modelo é útil para observar como a API se comporta sob um número constante de usuários que continuam trabalhando conforme as respostas chegam. A taxa de requisições não é fixa: ela tende a cair quando a API demora mais para responder.
+
+### Modelo aberto — taxa de chegada programada
+
+O grupo `2 - Modelo Aberto` controla a taxa de início de novas execuções do fluxo. O cronograma atual tem três fases:
+
+| Fase | Cronograma | Comportamento |
+|---|---|---|
+| Subida | `rate(1/sec) random_arrivals(10 sec) rate(5/sec)` | Aumenta gradualmente de 1 para 5 chegadas por segundo ao longo de 10 segundos. |
+| Sustentação | `rate(5/sec) random_arrivals(15 sec) rate(5/sec)` | Mantém 5 chegadas por segundo durante 15 segundos. |
+| Descida | `rate(5/sec) random_arrivals(5 sec) rate(1/sec)` | Reduz gradualmente de 5 para 1 chegada por segundo ao longo de 5 segundos. |
+
+`random_arrivals` distribui as chegadas aleatoriamente durante cada fase. A execução programada dura cerca de **30 segundos**; o total de requisições depende das chegadas geradas e da conclusão das execuções.
+
+Esse modelo ajuda a avaliar a API diante de uma demanda definida por taxa, mesmo quando o tempo de resposta varia. Se o sistema não conseguir acompanhar a taxa de chegada, mais execuções podem ficar ativas ao mesmo tempo.
+
+> **Atenção:** os dois grupos estão habilitados no plano. Para comparar os modelos isoladamente, desabilite um deles antes de executar. Se ambos permanecerem habilitados, os dois gerarão carga durante a mesma execução e os resultados não representarão uma comparação isolada.
 
 ## Como executar
 
 ### Pela interface do JMeter
 
-1. Inicie a API em `http://localhost:3000` e confirme que as credenciais de exemplo são válidas.
-2. Abra `teste-carga-pets.jmx.jmx` no JMeter.
-3. Para comparar os modelos separadamente, habilite apenas um dos grupos (`1 - Modelo Fechado` ou `2 - Modelo Aberto`) e execute o plano.
-4. Consulte o `Relatório - Modelo Fechado` ou `Relatório - Modelo Aberto` correspondente.
-
-Os dois grupos estão habilitados no arquivo. Se executar o plano sem desabilitar nenhum, ambos podem gerar carga durante a mesma execução, o que afeta a comparação.
+1. Inicie a API em `http://localhost:3000` e confirme que as credenciais configuradas no plano são válidas.
+2. Abra `teste-carga-pets.jmx` no JMeter.
+3. Habilite somente o grupo que deseja testar: `1 - Modelo Fechado` ou `2 - Modelo Aberto`.
+4. Execute o plano e consulte o relatório de resumo correspondente ao grupo.
 
 ### Pela linha de comando
 
-Exemplo de execução não interativa:
+Para executar em modo não interativo e salvar os resultados em JTL:
 
 ```powershell
-jmeter -n -t .\teste-carga-pets.jmx.jmx -l .\resultados.jtl
+jmeter -n -t .\teste-carga-pets.jmx -l .\resultados.jtl
 ```
 
-O comando executa os grupos habilitados no plano. O arquivo JTL é salvo no caminho indicado; para produzir relatórios HTML, use uma pasta de saída que ainda não exista:
+Para gerar um relatório HTML a partir do arquivo JTL, use uma pasta de saída que ainda não exista:
 
 ```powershell
 jmeter -g .\resultados.jtl -o .\relatorio-html
 ```
 
-## Configuração
+O comando executa todos os grupos habilitados no plano.
 
-- **Endereço da API:** altere o elemento `HTTP Request Defaults` no plano se a API não estiver em `localhost:3000`.
-- **Credenciais:** atualize o corpo da requisição `POST - Login` para corresponder ao ambiente.
-- **Carga:** ajuste usuários, duração e iterações no grupo fechado; altere o cronograma `schedule` no grupo aberto.
-- **Autorização:** o plano espera que o login retorne um JSON com a propriedade `token`.
+## Configuração e observações
 
-Use um ambiente de teste controlado. As requisições criam registros de pets e podem alterar os dados persistidos pela API.
+- **Endereço da API:** altere `HTTP Request Defaults` no plano se a API não estiver em `localhost:3000`.
+- **Credenciais:** atualize o corpo de `POST - Login` para usar credenciais válidas no ambiente.
+- **Carga:** ajuste o número de usuários, o tempo de subida e as iterações no grupo fechado; altere o cronograma `schedule` no grupo aberto.
+- **Token:** a resposta do login deve conter a propriedade JSON `token`.
+- **Dados:** o fluxo cria pets e pode alterar os dados persistidos pela API. Execute os testes em um ambiente controlado.
